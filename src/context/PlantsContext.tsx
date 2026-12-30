@@ -2,6 +2,10 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from 're
 
 import { APP_CONFIG } from '@/constants/config';
 import type { NewPlantSuggestion } from '@/services/ai/scanSchema';
+import {
+  cancelWateringReminder,
+  scheduleWateringReminder,
+} from '@/services/notificationService';
 import type {
   NewPlantInput,
   Plant,
@@ -140,42 +144,85 @@ export function PlantsProvider({ children }: { children: ReactNode }) {
 
   function updatePlant(plantId: string, patch: UpdatePlantInput): void {
     const nowIso = new Date().toISOString();
+    const target = plants.find((p) => p.id === plantId);
+    const nextInterval = patch.wateringIntervalDays ?? target?.wateringIntervalDays ?? 7;
+    const baseDate = target?.lastWateredAt ?? nowIso;
+    const nextWateringAt = addDaysIso(baseDate, nextInterval);
+
     setPlants((prev) =>
       prev.map((plant) => {
         if (plant.id !== plantId) return plant;
-
-        const nextInterval = patch.wateringIntervalDays ?? plant.wateringIntervalDays;
-        const baseDate = plant.lastWateredAt ?? nowIso;
-
         return {
           ...plant,
           ...patch,
           wateringIntervalDays: nextInterval,
-          nextWateringAt: addDaysIso(baseDate, nextInterval),
+          nextWateringAt,
           updatedAt: nowIso,
         };
       })
     );
+
+    if (target && (patch.wateringIntervalDays !== undefined || patch.name !== undefined)) {
+      void scheduleWateringReminder({
+        plantId,
+        plantName: patch.name ?? target.name,
+        nextWateringIso: nextWateringAt,
+        previousNotificationId: target.reminderNotificationId,
+      }).then((newNotificationId) => {
+        if (!newNotificationId) return;
+        setPlants((prev) =>
+          prev.map((p) =>
+            p.id === plantId ? { ...p, reminderNotificationId: newNotificationId } : p
+          )
+        );
+      });
+    }
   }
 
   function deletePlant(plantId: string): void {
+    const target = plants.find((p) => p.id === plantId);
+    if (target?.reminderNotificationId) {
+      void cancelWateringReminder(target.reminderNotificationId);
+    }
+
     setPlants((prev) => prev.filter((plant) => plant.id !== plantId));
     setScans((prev) => prev.filter((scan) => scan.plantId !== plantId));
   }
 
   function waterPlant(plantId: string): void {
     const nowIso = new Date().toISOString();
+    const target = plants.find((p) => p.id === plantId);
+    const nextWateringAt = target
+      ? addDaysIso(nowIso, target.wateringIntervalDays)
+      : nowIso;
+
     setPlants((prev) =>
       prev.map((plant) => {
         if (plant.id !== plantId) return plant;
         return {
           ...plant,
           lastWateredAt: nowIso,
-          nextWateringAt: addDaysIso(nowIso, plant.wateringIntervalDays),
+          nextWateringAt,
           updatedAt: nowIso,
         };
       })
     );
+
+    if (target) {
+      void scheduleWateringReminder({
+        plantId,
+        plantName: target.name,
+        nextWateringIso: nextWateringAt,
+        previousNotificationId: target.reminderNotificationId,
+      }).then((newNotificationId) => {
+        if (!newNotificationId) return;
+        setPlants((prev) =>
+          prev.map((p) =>
+            p.id === plantId ? { ...p, reminderNotificationId: newNotificationId } : p
+          )
+        );
+      });
+    }
   }
 
   function recordScan(scanInput: Omit<ScanRecord, 'id' | 'createdAt'>): ScanRecord {

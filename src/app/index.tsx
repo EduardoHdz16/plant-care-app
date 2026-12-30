@@ -7,12 +7,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { EditPlantModal } from '@/components/EditPlantModal';
 import { OfflineBanner } from '@/components/OfflineBanner';
 import { PlantCard } from '@/components/PlantCard';
+import { StatusBanner } from '@/components/StatusBanner';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { usePlants } from '@/context/PlantsContext';
 import { useNetworkStatus } from '@/hooks/useNetworkStatus';
 import { useTheme } from '@/hooks/use-theme';
+import { scheduleTestNotification } from '@/services/notificationService';
 import type { Plant } from '@/types/plant';
 import { getWateringStatus } from '@/utils/dateUtils';
 
@@ -21,10 +23,39 @@ export default function PlantsScreen() {
   const { plants, waterPlant, updatePlant, deletePlant } = usePlants();
   const { isOffline } = useNetworkStatus();
   const [editingPlant, setEditingPlant] = useState<Plant | null>(null);
+  const [notice, setNotice] = useState<{
+    tone: 'success' | 'warning';
+    message: string;
+  } | null>(null);
 
   const dueCount = plants.filter(
     (plant) => getWateringStatus(plant.nextWateringAt).isDueOrOverdue
   ).length;
+
+  async function handleTestNotification() {
+    const result = await scheduleTestNotification(plants[0]?.name);
+
+    if (result === 'permission_denied') {
+      setNotice({
+        tone: 'warning',
+        message: 'Activa los permisos de notificaciones en Ajustes para recibir alertas de riego.',
+      });
+      return;
+    }
+
+    if (result === 'unsupported') {
+      setNotice({
+        tone: 'warning',
+        message: 'Las notificaciones locales se prueban desde tu iPhone o Android.',
+      });
+      return;
+    }
+
+    setNotice({
+      tone: 'success',
+      message: 'Alerta de prueba programada. Te llegará una notificación en 5 segundos.',
+    });
+  }
 
   function handleEarlyWaterPress(plant: Plant, startAnimation: () => void) {
     const watering = getWateringStatus(plant.nextWateringAt);
@@ -72,17 +103,45 @@ export default function PlantsScreen() {
           ItemSeparatorComponent={() => <View style={{ height: Spacing.three }} />}
           ListHeaderComponent={
             <View style={styles.header}>
-              <View style={styles.titleBlock}>
-                <ThemedText type="subtitle">Mis Plantas</ThemedText>
-                <ThemedText type="small" themeColor="textSecondary">
-                  {plants.length === 1
-                    ? '1 planta registrada'
-                    : `${plants.length} plantas registradas`}
-                  {dueCount > 0 ? ` · ${dueCount} por regar` : ' · Todo al día'}
-                </ThemedText>
+              <View style={styles.headerRow}>
+                <View style={styles.titleBlock}>
+                  <ThemedText type="subtitle">Mis Plantas</ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {plants.length === 1
+                      ? '1 planta registrada'
+                      : `${plants.length} plantas registradas`}
+                    {dueCount > 0 ? ` · ${dueCount} por regar` : ' · Todo al día'}
+                  </ThemedText>
+                </View>
+
+                <Pressable
+                  onPress={handleTestNotification}
+                  style={({ pressed }) => [
+                    styles.bellButton,
+                    { backgroundColor: theme.backgroundElement, borderColor: theme.border },
+                    pressed && styles.pressed,
+                  ]}
+                  accessibilityLabel="Probar notificación en 5 segundos">
+                  <SymbolView
+                    name={{ ios: 'bell.fill', android: 'notifications', web: 'notifications' }}
+                    size={16}
+                    tintColor={theme.accent}
+                  />
+                  <ThemedText style={[styles.bellText, { color: theme.accent }]}>
+                    Probar alerta
+                  </ThemedText>
+                </Pressable>
               </View>
 
               {isOffline && <OfflineBanner />}
+
+              {notice && (
+                <StatusBanner
+                  tone={notice.tone}
+                  message={notice.message}
+                  onDismiss={() => setNotice(null)}
+                />
+              )}
             </View>
           }
           renderItem={({ item }) => (
@@ -145,8 +204,31 @@ const styles = StyleSheet.create({
     gap: Spacing.three,
     marginBottom: Spacing.three,
   },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+  },
   titleBlock: {
+    flex: 1,
     gap: 2,
+  },
+  bellButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: Spacing.two + 4,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  bellText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  pressed: {
+    opacity: 0.75,
   },
   emptyState: {
     marginTop: Spacing.five,
